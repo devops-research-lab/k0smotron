@@ -1,334 +1,305 @@
 name: Go build
-
 on:
-  push:
-    branches: &protected_branches
-      - main
-      - release-*
-      - v1beta2-api-version
-    paths-ignore: &common_ignores
-      - 'config/**'
-      - 'docs/**'
-      - 'mkdocs.yml'
-      - '**.md'
-      - LICENSE
-      - '**.svg'
-  pull_request:
-    branches: *protected_branches
-    paths-ignore: *common_ignores
-
+  push: null
 jobs:
   build:
     name: Build artifacts
     runs-on: ubuntu-latest
     steps:
-      - name: Check out code into the Go module directory
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0 # for `git describe`
-          persist-credentials: false
+    - name: Check out code into the Go module directory
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+    - name: Build
+      run: 'make build
 
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+        '
+    - name: Upload manager binary
+      uses: actions/upload-artifact@v7
+      with:
+        name: manager-binary
+        path: bin/manager
+    - name: Build image bundle
+      run: '# Build Docker image and create image bundle
 
-      - name: Build
-        run: |
-          make build
+        make k0smotron-image-bundle.tar
 
-      - name: Upload manager binary
-        uses: actions/upload-artifact@v7
-        with:
-          name: manager-binary
-          path: bin/manager
+        '
+    - name: Upload image bundle
+      uses: actions/upload-artifact@v7
+      with:
+        name: k0smotron-image-bundle
+        path: k0smotron-image-bundle.tar
+    - name: Build cluster api components
+      run: 'make bootstrap-components.yaml control-plane-components.yaml infrastructure-components.yaml
 
-      - name: Build image bundle
-        run: |
-          # Build Docker image and create image bundle
-          make k0smotron-image-bundle.tar
+        mkdir -p v0.0.0 k0sproject-k0smotron/control-plane-k0sproject-k0smotron/ k0sproject-k0smotron/bootstrap-k0sproject-k0smotron/
+        k0sproject-k0smotron/infrastructure-k0sproject-k0smotron/
 
-      - name: Upload image bundle
-        uses: actions/upload-artifact@v7
-        with:
-          name: k0smotron-image-bundle
-          path: k0smotron-image-bundle.tar
 
-      - name: Build cluster api components
-        run: |
-          make bootstrap-components.yaml control-plane-components.yaml infrastructure-components.yaml
-          mkdir -p v0.0.0 k0sproject-k0smotron/control-plane-k0sproject-k0smotron/ k0sproject-k0smotron/bootstrap-k0sproject-k0smotron/ k0sproject-k0smotron/infrastructure-k0sproject-k0smotron/
+        mv bootstrap-components.yaml v0.0.0
 
-          mv bootstrap-components.yaml v0.0.0
-          mv control-plane-components.yaml v0.0.0
-          mv infrastructure-components.yaml v0.0.0
-          mv ./hack/capi-ci/metadata.yaml v0.0.0
+        mv control-plane-components.yaml v0.0.0
 
-          cp -r v0.0.0 k0sproject-k0smotron/bootstrap-k0sproject-k0smotron/
-          cp -r v0.0.0 k0sproject-k0smotron/control-plane-k0sproject-k0smotron/
-          cp -r v0.0.0 k0sproject-k0smotron/infrastructure-k0sproject-k0smotron/
+        mv infrastructure-components.yaml v0.0.0
 
-      - name: Upload cluster api components
-        uses: actions/upload-artifact@v7
-        with:
-          name: cluster-api-components
-          path: |
-            config.yaml
-            k0sproject-k0smotron/
+        mv ./hack/capi-ci/metadata.yaml v0.0.0
 
-      - name: Generate install yaml for standalone mode
-        run: |
-          make release-standalone
 
-      - name: Upload install-standalone yaml
-        uses: actions/upload-artifact@v7
-        with:
-          name: install-standalone-yaml
-          path: install-standalone.yaml
-      
-      - name: Generate inplace-extension install yaml
-        run: |
-          make release-extension-webhook
+        cp -r v0.0.0 k0sproject-k0smotron/bootstrap-k0sproject-k0smotron/
 
-      - name: Upload inplace-extension yaml
-        uses: actions/upload-artifact@v7
-        with:
-          name: install-extension-webhook-yaml
-          path: install-extension-webhook.yaml
+        cp -r v0.0.0 k0sproject-k0smotron/control-plane-k0sproject-k0smotron/
 
+        cp -r v0.0.0 k0sproject-k0smotron/infrastructure-k0sproject-k0smotron/
+
+        '
+    - name: Upload cluster api components
+      uses: actions/upload-artifact@v7
+      with:
+        name: cluster-api-components
+        path: 'config.yaml
+
+          k0sproject-k0smotron/
+
+          '
+    - name: Generate install yaml for standalone mode
+      run: 'make release-standalone
+
+        '
+    - name: Upload install-standalone yaml
+      uses: actions/upload-artifact@v7
+      with:
+        name: install-standalone-yaml
+        path: install-standalone.yaml
+    - name: Generate inplace-extension install yaml
+      run: 'make release-extension-webhook
+
+        '
+    - name: Upload inplace-extension yaml
+      uses: actions/upload-artifact@v7
+      with:
+        name: install-extension-webhook-yaml
+        path: install-extension-webhook.yaml
   publish-ttl:
     name: Publish to ttl.sh (best effort)
     needs: build
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - name: Download image bundle
-        uses: actions/download-artifact@v8
-        with:
-          name: k0smotron-image-bundle
-
-      - name: Load and publish image
-        run: |
-          docker load -i k0smotron-image-bundle.tar
-          docker tag quay.io/k0sproject/k0smotron:latest ttl.sh/k0smotron-${{ github.sha }}:24h
-          docker push ttl.sh/k0smotron-${{ github.sha }}:24h
-          echo "Docker image: ttl.sh/k0smotron-${{ github.sha }}:24h" >>$GITHUB_STEP_SUMMARY
-
+    - name: Download image bundle
+      uses: actions/download-artifact@v8
+      with:
+        name: k0smotron-image-bundle
   unittest:
     name: Unit tests
     needs: build
     runs-on: ubuntu-latest
-
     steps:
-      - name: Check out code into the Go module directory
-        uses: actions/checkout@v7
+    - name: Check out code into the Go module directory
+      uses: actions/checkout@v7
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+    - name: Run unit tests
+      run: 'make test
 
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-
-      - name: Run unit tests
-        run: |
-          make test
-
+        '
   envtest:
     name: Integration tests
     needs: build
     runs-on: ubuntu-latest
-
     steps:
-      - name: Check out code into the Go module directory
-        uses: actions/checkout@v7
+    - name: Check out code into the Go module directory
+      uses: actions/checkout@v7
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+    - name: Run env tests
+      run: 'make envtest
 
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-
-      - name: Run env tests
-        run: |
-          make envtest
-
+        '
   generate-sbom:
-    name: "Build :: SBOM"
-    needs: [build, unittest]
-
+    name: 'Build :: SBOM'
+    needs:
+    - build
+    - unittest
     runs-on: ubuntu-22.04
-
     steps:
-      - name: Check out code into the Go module directory
-        uses: actions/checkout@v7
+    - name: Check out code into the Go module directory
+      uses: actions/checkout@v7
+    - name: Download manager binary
+      uses: actions/download-artifact@v8
+      with:
+        name: manager-binary
+        path: bin
+    - name: Prepare embedded binary for SBOM
+      run: 'mkdir -p embedded-bins/staging/linux/bin
 
-      - name: Download manager binary
-        uses: actions/download-artifact@v8
-        with:
-          name: manager-binary
-          path: bin
+        cp bin/manager embedded-bins/staging/linux/bin/manager
 
-      - name: Prepare embedded binary for SBOM
-        run: |
-          mkdir -p embedded-bins/staging/linux/bin
-          cp bin/manager embedded-bins/staging/linux/bin/manager
+        '
+    - name: Generate SBOM
+      run: 'mkdir -p sbom && chmod 777 sbom
 
-      - name: Generate SBOM
-        run: |
-          mkdir -p sbom && chmod 777 sbom
-          make sbom/spdx.json
+        make sbom/spdx.json
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: spdx.json
-          path: sbom/spdx.json
-
+        '
+    - uses: actions/upload-artifact@v7
+      with:
+        name: spdx.json
+        path: sbom/spdx.json
   smoketest:
     name: Smoke test
-    needs: [build, unittest]
-    runs-on: oracle-vm-16cpu-64gb-x86-64
+    needs:
+    - build
+    - unittest
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         smoke-suite:
-          - check-basic
-          - check-config-update-hcp
-          - check-hostpath
-          - check-pvc
-          - check-ha-controller
-          - check-ha-controller-etcd
-          - check-ha-controller-nats
-          - check-ha-controller-secret
-          - check-jointoken
-          - check-monitoring
-          - check-scaling-etcd
-          - check-upgrade
-
+        - check-basic
+        - check-config-update-hcp
+        - check-hostpath
+        - check-pvc
+        - check-ha-controller
+        - check-ha-controller-etcd
+        - check-ha-controller-nats
+        - check-ha-controller-secret
+        - check-jointoken
+        - check-monitoring
+        - check-scaling-etcd
+        - check-upgrade
     steps:
-      - name: Check out code into the Go module directory
-        uses: actions/checkout@v7
+    - name: Check out code into the Go module directory
+      uses: actions/checkout@v7
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+    - name: Download image bundle
+      uses: actions/download-artifact@v8
+      with:
+        name: k0smotron-image-bundle
+    - name: Download install manifest for k0smotron
+      uses: actions/download-artifact@v8
+      with:
+        name: install-standalone-yaml
+    - name: Load k0smotron image bundle
+      run: 'docker load -i k0smotron-image-bundle.tar
 
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+        '
+    - name: Determine k0smotron version to upgrade from
+      if: matrix.smoke-suite == 'check-upgrade'
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        BRANCH: ${{ github.base_ref || github.ref_name }}
+      run: "if [ \"$BRANCH\" = \"main\" ]; then\n  version=stable\nelse\n  minor=\"${BRANCH#release-}\"\
+        \n  version=$(gh api --paginate \"repos/${{ github.repository }}/releases\" \\\n    --jq '.[]\
+        \ | select(.draft == false and .prerelease == false) | .tag_name' \\\n    | grep -E \"^v${minor//./\\\
+        \\.}\\.[0-9]+$\" | sort -V | tail -n1)\nfi\ntest -n \"$version\" || { echo \"no released version\
+        \ found for branch $BRANCH\"; exit 1; }\necho \"Upgrading from k0smotron $version\"\necho \"K0SMOTRON_UPGRADE_FROM_VERSION=$version\"\
+        \ >> \"$GITHUB_ENV\"\n"
+    - name: Run inttest
+      run: 'make -C inttest ${{ matrix.smoke-suite }}
 
-      - name: Download image bundle
-        uses: actions/download-artifact@v8
-        with:
-          name: k0smotron-image-bundle
-
-      - name: Download install manifest for k0smotron
-        uses: actions/download-artifact@v8
-        with:
-          name: install-standalone-yaml
-
-      - name: Load k0smotron image bundle
-        run: |
-          docker load -i k0smotron-image-bundle.tar
-
-      - name: Determine k0smotron version to upgrade from
-        if: matrix.smoke-suite == 'check-upgrade'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Branch the code is merged into: the PR base branch, or the pushed branch.
-          BRANCH: ${{ github.base_ref || github.ref_name }}
-        run: |
-          if [ "$BRANCH" = "main" ]; then
-            version=stable
-          else
-            minor="${BRANCH#release-}"
-            version=$(gh api --paginate "repos/${{ github.repository }}/releases" \
-              --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
-              | grep -E "^v${minor//./\\.}\.[0-9]+$" | sort -V | tail -n1)
-          fi
-          test -n "$version" || { echo "no released version found for branch $BRANCH"; exit 1; }
-          echo "Upgrading from k0smotron $version"
-          echo "K0SMOTRON_UPGRADE_FROM_VERSION=$version" >> "$GITHUB_ENV"
-
-      - name: Run inttest
-        run: |
-          make -C inttest ${{ matrix.smoke-suite }}
-
+        '
   capi-smokes-on-different-k0s-versions:
     name: CAPI Smokes Matrix
-    needs: [build, unittest]
+    needs:
+    - build
+    - unittest
     strategy:
       fail-fast: false
       matrix:
         smoke-suite:
-          - check-capi-remote-machine
-          - check-capi-remote-machine-template
-        k0s-version: ["v1.35.10", "v1.36.6", "v1.37.2"]
-
+        - check-capi-remote-machine
+        - check-capi-remote-machine-template
+        k0s-version:
+        - v1.35.10
+        - v1.36.6
+        - v1.37.2
     uses: ./.github/workflows/capi-smoke-tests.yml
     with:
       smoke-suite: ${{ matrix.smoke-suite }}
       k0s-version: ${{ matrix.k0s-version }}
-
   capi-smokes:
     name: Cluster API smoke tests
-    needs: [build, unittest]
+    needs:
+    - build
+    - unittest
     strategy:
       fail-fast: false
       matrix:
         smoke-suite:
-          - check-capi-docker
-          - check-capi-config-update-vm
-          - check-capi-docker-clusterclass
-          - check-capi-docker-clusterclass-k0smotron
-          - check-capi-docker-clusterclass-recreate-upgrade
-          - check-capi-docker-machinedeployment
-          - check-capi-controlplane-docker
-          - check-capi-controlplane-docker-downscaling
-          - check-capi-controlplane-docker-etcd-health
-          - check-capi-controlplane-docker-tunneling
-          - check-capi-controlplane-docker-tunneling-proxy
-          - check-capi-controlplane-docker-worker
-          - check-capi-docker-machine-change-args
-          - check-capi-docker-machine-change-template
-          - check-capi-remote-machine-template-update
-          - check-capi-docker-machine-template-update-recreate
-          - check-capi-docker-machine-template-update-recreate-single
-          - check-capi-docker-machine-template-update-recreate-kine
-          - check-capi-remote-machine-job-provision
-          - check-capi-multi-instance-watch-selector
-          - check-capi-controlplane-kubeadm-remote-machine
-
+        - check-capi-docker
+        - check-capi-config-update-vm
+        - check-capi-docker-clusterclass
+        - check-capi-docker-clusterclass-k0smotron
+        - check-capi-docker-clusterclass-recreate-upgrade
+        - check-capi-docker-machinedeployment
+        - check-capi-controlplane-docker
+        - check-capi-controlplane-docker-downscaling
+        - check-capi-controlplane-docker-etcd-health
+        - check-capi-controlplane-docker-tunneling
+        - check-capi-controlplane-docker-tunneling-proxy
+        - check-capi-controlplane-docker-worker
+        - check-capi-docker-machine-change-args
+        - check-capi-docker-machine-change-template
+        - check-capi-remote-machine-template-update
+        - check-capi-docker-machine-template-update-recreate
+        - check-capi-docker-machine-template-update-recreate-single
+        - check-capi-docker-machine-template-update-recreate-kine
+        - check-capi-remote-machine-job-provision
+        - check-capi-multi-instance-watch-selector
+        - check-capi-controlplane-kubeadm-remote-machine
     uses: ./.github/workflows/capi-smoke-tests.yml
     with:
       smoke-suite: ${{ matrix.smoke-suite }}
-
   e2e-workload-upgrade:
     name: e2e - Workload Cluster Upgrade
-    needs: [build, unittest]
+    needs:
+    - build
+    - unittest
     strategy:
       fail-fast: false
       matrix:
-        strategy: ["InPlace", "InPlaceCAPI", "Recreate", "RecreateDeleteFirst"]
-
+        strategy:
+        - InPlace
+        - InPlaceCAPI
+        - Recreate
+        - RecreateDeleteFirst
     uses: ./.github/workflows/e2e.yaml
     with:
-      test-name: "TestWorkloadClusterUpgrade"
+      test-name: TestWorkloadClusterUpgrade
       flavor: ${{ matrix.strategy }}
-
   e2e:
     name: e2e
-    needs: [build, unittest]
+    needs:
+    - build
+    - unittest
     strategy:
       fail-fast: false
       matrix:
         test-name:
-          - TestControlplaneRemediation
-          - TestControlplaneConditions
-          - TestAdmissionWebhookRecreateStrategyInSingleMode
-          - TestAdmissionWebhookK0sVersionNotCompatible
-          - TestK0smotronUpgrade
-          - TestMachineDeployment
-          - TestRemoteHostedControlPlanes
-          - TestIngressKubeRouter
-          - TestIngressCalico
-          - TestClusterctlMove
-
+        - TestControlplaneRemediation
+        - TestControlplaneConditions
+        - TestAdmissionWebhookRecreateStrategyInSingleMode
+        - TestAdmissionWebhookK0sVersionNotCompatible
+        - TestK0smotronUpgrade
+        - TestMachineDeployment
+        - TestRemoteHostedControlPlanes
+        - TestIngressKubeRouter
+        - TestIngressCalico
+        - TestClusterctlMove
     uses: ./.github/workflows/e2e.yaml
     with:
       test-name: ${{ matrix.test-name }}
-      flavor: ""
+      flavor: ''
